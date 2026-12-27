@@ -103,7 +103,6 @@ KBVEC  = 130            ; its interrupt vector
 FRVEC  = 100            ; the frame interrupt's vector, 50 Hz
 JOYPRT = 177542         ; the joystick: bits 0 right, 1 left, 3 up, 4 fire, low = pressed
 SPKBIT = 100            ; the speaker line in register C
-BLUBIT = 1              ; the border's blue bit, which the original's OUT flips too
 
 ; --- timing -----------------------------------------------------------
 PPASS  = 4              ; frames a main-loop pass takes, 50 Hz - every other
@@ -173,7 +172,7 @@ HWEXIT: MOVB    #10,@#SYSC      ; the console's 640x200 mode, black border, quie
         RTS     PC
 
 BORDER: MOVB    RCSHAD,R1
-        BIC     #177770,R1
+        BIC     #7,R1           ; the border bits only: bits 3-7 stay
         BIC     #177770,R0
         BIS     R0,R1
         MOVB    R1,RCSHAD
@@ -459,8 +458,12 @@ RCSHAD: .BYTE   0
 ; --- the speaker ------------------------------------------------------
 ; The speaker is register C bit 6, driven straight as the original drove
 ; port 254 bit 4 (the timer gate, bit 7, stays off so the line is the
-; program's).  The original's OUT flipped the border's blue bit with it,
-; and the border flickered to the beat; so does this one.
+; program's).  The original's XOR 24 flips MIC and EAR, never the border,
+; so the border stays put here too: register C's border bits change on
+; the screen at once, and a toggled colour bit flickers the border to the
+; beat.  Bit 5 (UPR GR) must stay set: the schematic's D93 sounds the
+; speaker on bits 5 and 6 together, or on bit 6 with the timer's output,
+; so with bit 5 clear and the timer as it is the speaker is silent.
 ;
 ; The loops below are timed by the KR1807VM1's own figures - a fetch, an
 ; operand, a register write; core/src/cpu_ops.c has the tables, and
@@ -469,7 +472,7 @@ RCSHAD: .BYTE   0
 ; SOB 18, NOP 18, MOV R,R 12, a byte through a pointer 21, a reload from memory 27.
 SPKTOG: MOVB    RCSHAD,R2
         BIC     #177400,R2
-        MOV     #SPKBIT+BLUBIT,R1
+        MOV     #SPKBIT,R1
         XOR     R1,R2
         MOVB    R2,RCSHAD
         MOVB    R2,@#SYSC
@@ -520,7 +523,7 @@ NOTE1:  MOV     R3,-(SP)
         BNE     1$
         MOV     #256.,R3
 1$:     MOV     R3,R4           ; R4 = the pitch counter
-        MOV     #SPKBIT+BLUBIT,R1
+        MOV     #SPKBIT,R1
         MOVB    RCSHAD,R2
         BIC     #177400,R2
         MOV     #SYSC,R0
@@ -567,7 +570,7 @@ TUNE2:  MOV     R3,-(SP)
         MOV     TE,R4
         SWAB    R2              ; R2 = C x 256 turns
         BIC     #377,R2
-        MOV     #SPKBIT+BLUBIT,R1
+        MOV     #SPKBIT,R1
         MOV     #SYSC,R5
         MOVB    RCSHAD,R0       ; register C's value rides in R0
         BIC     #177400,R0
@@ -648,18 +651,18 @@ TUNE2W: MOV     R3,-(SP)
         MOV     R1,R4
         MOVB    RCSHAD,R0       ; R0, R1 = the line as each voice wants it
         BIC     #177400,R0
-        BIC     #SPKBIT+BLUBIT,R0
+        BIC     #SPKBIT,R0
         MOV     R0,R1
         MOV     #SYSC,R5
 3$:     DEC     R3              ; the first voice
         BNE     4$
         BIT     #SPKBIT,R0      ; its pulse ends, or begins
         BNE     31$
-        BIS     #SPKBIT+BLUBIT,R0
+        BIS     #SPKBIT,R0
         MOVB    R0,(R5)
         MOV     TDP,R3
         BR      32$
-31$:    BIC     #SPKBIT+BLUBIT,R0
+31$:    BIC     #SPKBIT,R0
         MOVB    R1,(R5)         ;   what the other voice wants
         MOV     TDQ,R3
         MOV     R0,R0
@@ -667,11 +670,11 @@ TUNE2W: MOV     R3,-(SP)
         BNE     6$
         BIT     #SPKBIT,R1
         BNE     33$
-        BIS     #SPKBIT+BLUBIT,R1
+        BIS     #SPKBIT,R1
         MOVB    R1,(R5)
         MOV     TEP,R4
         BR      6$
-33$:    BIC     #SPKBIT+BLUBIT,R1
+33$:    BIC     #SPKBIT,R1
         MOVB    R0,(R5)
         MOV     TEQ,R4
         BR      6$
@@ -679,11 +682,11 @@ TUNE2W: MOV     R3,-(SP)
         BNE     5$
         BIT     #SPKBIT,R1
         BNE     41$
-        BIS     #SPKBIT+BLUBIT,R1
+        BIS     #SPKBIT,R1
         MOVB    R1,(R5)
         MOV     TEP,R4
         BR      6$
-41$:    BIC     #SPKBIT+BLUBIT,R1
+41$:    BIC     #SPKBIT,R1
         MOVB    R0,(R5)
         MOV     TEQ,R4
         MOV     R0,R0
@@ -692,7 +695,7 @@ TUNE2W: MOV     R3,-(SP)
         NOP
         NOP
 6$:     SOB     R2,3$
-        BIC     #SPKBIT+BLUBIT,R0
+        BIC     #SPKBIT,R0
         MOVB    R0,(R5)         ; the line low
         MOVB    R0,RCSHAD
         MOV     (SP)+,R5
