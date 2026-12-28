@@ -107,10 +107,11 @@ SPKBIT = 100            ; the speaker line in register C
 ; --- timing -----------------------------------------------------------
 PPASS  = 4              ; frames a main-loop pass takes, 50 Hz - every other
                         ;   pass one more: 90 ms, the original's 312315 T-states
-KTMR   = 3              ; passes a key stays "held" after its first code:
-                        ;   the keyboard's silence before it repeats (125 ms
-                        ;   in the emulator's game mode, 250 typing; a real
-                        ;   MS7004 waits 500 - KTMR 6 there)
+KTMR   = 5              ; passes a key stays "held" after its first code:
+                        ;   the keyboard's silence before it repeats - 421
+                        ;   ms on the real MS7004's firmware (the FPGA
+                        ;   core's too), 125 in the emulator's game mode
+KTMRD  = 3              ; a digit's: no game key waits on a digit's repeat
 KTMRR  = 1              ; passes after a repeat, which come every 30-50 ms
 
 ; --- HWINIT / HWEXIT / BORDER -----------------------------------------
@@ -280,8 +281,9 @@ KEYS:   MOV     R3,-(SP)
         MOV     R4,-(SP)
 1$:     MOV     KBTAIL,R1       ; the next byte queued, if any
         CMP     R1,KBHEAD
-        BEQ     10$
-        MOVB    KBRING(R1),R0
+        BNE     11$
+        JMP     10$             ; (out of a branch's reach)
+11$:    MOVB    KBRING(R1),R0
         BIC     #177400,R0
         INC     R1
         BIC     #^C17,R1
@@ -324,7 +326,10 @@ KEYS:   MOV     R3,-(SP)
         MOV     #KTMRR,KTIMS(R2)
         BR      8$
 42$:    MOV     #KTMR,KTIMS(R2) ;   the first holds it through the keyboard's
-        MOV     PRESSN,KSEQ(R2) ;   silence, and it is the newest press
+        CMP     R2,#2*8.        ;   silence (a digit for KTMRD: typed, the
+        BLO     43$             ;   one before must not still be held),
+        MOV     #KTMRD,KTIMS(R2)
+43$:    MOV     PRESSN,KSEQ(R2) ;   and it is the newest press
         BR      8$
 40$:    TST     R4
         BMI     41$
@@ -342,6 +347,8 @@ KEYS:   MOV     R3,-(SP)
 47$:    CMP     (R4),R0
         BEQ     45$             ;   down, so this one is the newest
         BHI     46$
+        CMP     R2,#ONESHT+8.   ;   (a digit keeps its own count: digits
+        BHIS    45$             ;   held together come together)
         MOV     #KTMR,(R3)
         BR      45$
 46$:    MOV     #-1,(R3)

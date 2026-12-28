@@ -126,6 +126,20 @@ public:
     void settle(int n) { for (int i = 0; i < n; ++i) step(); }
     int frame() const { return frame_; }
 
+    /* The keyboard as its firmware repeats: the first 264 421 ms after a
+     * key's code, then one every 28 ms, measured on the firmware run
+     * against portboard (ms0515-fpga docs/ms7004.md) - the real machine's
+     * and the FPGA core's, not the emulator's game preset. */
+    void firmwareRepeat()
+    {
+        ms0515::KeyboardSettings s = emu.keyboardSettings();
+        s.repeatEnabled  = true;
+        s.autoGameMode   = false;
+        s.typingDelayMs  = 421;
+        s.typingPeriodMs = 28;
+        emu.applyKeyboardConfig(s);
+    }
+
     void keyTap(ms0515::Key k, int holdFrames = 6)
     {
         emu.keyPress(k, true);

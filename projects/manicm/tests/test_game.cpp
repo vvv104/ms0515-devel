@@ -231,3 +231,67 @@ TEST_CASE("manicm: Game Over glistens through every ink, the G included")
     for (int i = 0; i < 80; ++i) { g.step(); inksOfG.insert(attr(10) & 7); }
     CHECK(inksOfG.size() > 1);                     // and shown in more than one ink - not black every time
 }
+
+TEST_CASE("manicm, the firmware's repeat: P held through a SPACE tapped walks on after landing")
+{
+    /* SPACE's code restarts the keyboard's silence: P's 264s come again
+     * only 421 ms after it, and P must still be held when they do. */
+    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
+    ManicmGame g("manicm_fw_land");
+    g.firmwareRepeat();
+    g.startGame();
+    g.emu.keyPress(Key::P, true);
+    g.settle(40);                                  // walking right, P repeating
+    g.keyTap(Key::Space, 6);
+    bool jumped = false;
+    for (int i = 0; i < 20 && !jumped; ++i) { g.step(); jumped = g.peek8("AIRBRN") == 1; }
+    REQUIRE(jumped);
+    bool landed = false;
+    for (int i = 0; i < 120 && !landed; ++i) { g.step(); landed = g.peek8("AIRBRN") == 0; }
+    REQUIRE(landed);
+    g.settle(10);
+    const int x = willyColumn(g);
+    g.settle(20);
+    const int x2 = willyColumn(g);
+    g.emu.keyPress(Key::P, false);
+    CHECK(x2 > x);                                 // still walking: P never let go
+}
+
+TEST_CASE("manicm, the firmware's repeat: P, then SPACE 360 ms later, jumps to the right")
+{
+    /* Inside the keyboard's 421 ms silence after P's code: P is still held. */
+    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
+    ManicmGame g("manicm_fw_diag");
+    g.firmwareRepeat();
+    g.startGame();
+    const int x0 = willyColumn(g);
+    g.emu.keyPress(Key::P, true);
+    g.settle(18);                                  // 360 ms: no repeat of P yet
+    g.emu.keyPress(Key::Space, true);
+    bool jumped = false;
+    for (int i = 0; i < 20 && !jumped; ++i) { g.step(); jumped = g.peek8("AIRBRN") == 1; }
+    REQUIRE(jumped);
+    const int xj = willyColumn(g);
+    g.emu.keyPress(Key::Space, false);
+    g.emu.keyPress(Key::P, false);
+    g.settle(120);                                 // a jump is 18 passes
+    CHECK(g.peek8("AIRBRN") == 0);
+    CHECK(willyColumn(g) > xj);                    // the jump carried him right
+    CHECK(willyColumn(g) > x0);
+}
+
+TEST_CASE("manicm, the firmware's repeat: 6031769 typed briskly, three keys a second")
+{
+    /* A digit counts held fewer passes than a control key (KTMRD), and a
+     * newer key does not prolong it: typed this fast, the one before must
+     * be let go by the time the one after it comes. */
+    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
+    ManicmGame g("manicm_fw_cheat");
+    g.firmwareRepeat();
+    g.startGame();
+    for (Key k : {Key::Digit6, Key::Digit0, Key::Digit3, Key::Digit1, Key::Digit7, Key::Digit6, Key::Digit9}) {
+        g.keyTap(k, 5);
+        g.settle(12);                              // 340 ms a key
+    }
+    CHECK(g.peek8("CHEATC") == 7);
+}
