@@ -87,8 +87,8 @@ TEST_CASE("manicm: SPACE tapped while P is held jumps once, not again on landing
     ManicmGame g("manicm_tap");
     g.startGame();
     g.emu.keyPress(Key::P, true);
-    g.settle(30);                                  // walking right
-    g.keyTap(Key::Space, 6);                       // a tap: P keeps repeating after it
+    g.settle(10);                                  // 200 ms: inside P's silence, or SPACE goes unheard
+    g.keyTap(Key::Space, 6);                       // a tap: P repeats after it
     bool jumped = false;
     for (int i = 0; i < 20 && !jumped; ++i) { g.step(); jumped = g.peek8("AIRBRN") == 1; }
     REQUIRE(jumped);
@@ -160,25 +160,6 @@ TEST_CASE("manicm: 6031769, then 6 with a cavern number teleports")
     CHECK(g.peek8("CAVNUM") == 7);                 // Miner Willy meets the Kong Beast
 }
 
-TEST_CASE("manicm: P, then SPACE while P's repeat is still to come, jumps to the right")
-{
-    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
-    ManicmGame g("manicm_diag");
-    g.startGame();
-    const int x0 = willyColumn(g);
-    g.emu.keyPress(Key::P, true);
-    g.settle(8);                                   // 160 ms: P has repeated once, SPACE cuts
-    g.emu.keyPress(Key::Space, true);              //   the next repeat short - P must stay held
-    bool jumped = false;
-    for (int i = 0; i < 20 && !jumped; ++i) { g.step(); jumped = g.peek8("AIRBRN") == 1; }
-    CHECK(jumped);
-    g.emu.keyPress(Key::P, false);
-    g.emu.keyPress(Key::Space, false);
-    g.settle(120);                                 // a jump is 18 passes
-    CHECK(g.peek8("AIRBRN") == 0);
-    CHECK(willyColumn(g) > x0);                    // a jump to the right, not straight up
-}
-
 TEST_CASE("manicm: a key let go while the cavern changes does not act in the new one")
 {
     if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
@@ -189,8 +170,8 @@ TEST_CASE("manicm: a key let go while the cavern changes does not act in the new
         g.settle(20);
     }
     REQUIRE(g.peek8("CHEATC") == 7);
-    g.emu.keyPress(Key::Space, true);              // jumping on the spot
-    g.settle(20);
+    g.emu.keyPress(Key::Space, true);              // jumping on the spot, 1 and 6 inside
+    g.settle(8);                                   //   SPACE's silence
     g.emu.keyPress(Key::Digit1, true);             // 6 with 1: The Cold Room
     g.settle(2);
     g.emu.keyPress(Key::Digit6, true);
@@ -230,4 +211,64 @@ TEST_CASE("manicm: Game Over glistens through every ink, the G included")
     std::set<int> inksOfG;
     for (int i = 0; i < 80; ++i) { g.step(); inksOfG.insert(attr(10) & 7); }
     CHECK(inksOfG.size() > 1);                     // and shown in more than one ink - not black every time
+}
+
+TEST_CASE("manicm: P let go after its repeats, then SPACE, jumps straight up")
+{
+    /* While P repeats the firmware hears no other key: SPACE's code after
+     * P's 264s says P was let go first, not that it is held with SPACE. */
+    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
+    ManicmGame g("manicm_letgo_jump");
+    g.startGame();
+    g.emu.keyPress(Key::P, true);
+    g.settle(40);                                  // walking right, P repeating
+    g.emu.keyPress(Key::P, false);
+    g.settle(1);
+    g.keyTap(Key::Space, 6);
+    bool jumped = false;
+    for (int i = 0; i < 20 && !jumped; ++i) { g.step(); jumped = g.peek8("AIRBRN") == 1; }
+    REQUIRE(jumped);
+    const int xj = willyColumn(g);
+    bool landed = false;
+    for (int i = 0; i < 120 && !landed; ++i) { g.step(); landed = g.peek8("AIRBRN") == 0; }
+    REQUIRE(landed);
+    g.settle(20);
+    CHECK(willyColumn(g) == xj);                   // up and down where he took off
+}
+
+TEST_CASE("manicm: P, then SPACE 360 ms later, jumps to the right")
+{
+    /* Inside the keyboard's 421 ms silence after P's code: P is still held. */
+    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
+    ManicmGame g("manicm_fw_diag");
+    g.startGame();
+    const int x0 = willyColumn(g);
+    g.emu.keyPress(Key::P, true);
+    g.settle(18);                                  // 360 ms: no repeat of P yet
+    g.emu.keyPress(Key::Space, true);
+    bool jumped = false;
+    for (int i = 0; i < 20 && !jumped; ++i) { g.step(); jumped = g.peek8("AIRBRN") == 1; }
+    REQUIRE(jumped);
+    const int xj = willyColumn(g);
+    g.emu.keyPress(Key::Space, false);
+    g.emu.keyPress(Key::P, false);
+    g.settle(120);                                 // a jump is 18 passes
+    CHECK(g.peek8("AIRBRN") == 0);
+    CHECK(willyColumn(g) > xj);                    // the jump carried him right
+    CHECK(willyColumn(g) > x0);
+}
+
+TEST_CASE("manicm: 6031769 typed briskly, three keys a second")
+{
+    /* A digit counts held fewer passes than a control key (KTMRD), and a
+     * newer key does not prolong it: typed this fast, the one before must
+     * be let go by the time the one after it comes. */
+    if (!manicm::built()) { MESSAGE("MANICM not built - skipped"); return; }
+    ManicmGame g("manicm_fw_cheat");
+    g.startGame();
+    for (Key k : {Key::Digit6, Key::Digit0, Key::Digit3, Key::Digit1, Key::Digit7, Key::Digit6, Key::Digit9}) {
+        g.keyTap(k, 5);
+        g.settle(12);                              // 340 ms a key
+    }
+    CHECK(g.peek8("CHEATC") == 7);
 }

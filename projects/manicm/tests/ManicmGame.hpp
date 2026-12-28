@@ -95,6 +95,7 @@ public:
         stage(name);
         REQUIRE(emu.loadRomFile(std::string{ASSETS_DIR} + "/rom/ms0515-romb.rom"));
         emu.reset();
+        firmwareRepeat();
         REQUIRE(emu.mountDisk(0, (boot_ / "device.rtfs").string()));
         hookConsole();
         settle(bootFrames);
@@ -125,6 +126,22 @@ public:
     }
     void settle(int n) { for (int i = 0; i < n; ++i) step(); }
     int frame() const { return frame_; }
+
+    /* The keyboard as its firmware repeats, every test's: the first 264
+     * 421 ms after a key's code, then one every 28 ms, measured on the
+     * firmware run against portboard (ms0515-fpga docs/ms7004.md) - the
+     * real machine's and the FPGA core's, not the emulator's game preset.
+     * The emulator still hears a key pressed while another repeats, which
+     * the firmware does not: the tests press none then. */
+    void firmwareRepeat()
+    {
+        ms0515::KeyboardSettings s = emu.keyboardSettings();
+        s.repeatEnabled  = true;
+        s.autoGameMode   = false;
+        s.typingDelayMs  = 421;
+        s.typingPeriodMs = 28;
+        emu.applyKeyboardConfig(s);
+    }
 
     void keyTap(ms0515::Key k, int holdFrames = 6)
     {

@@ -103,15 +103,14 @@ KBVEC  = 130            ; its interrupt vector
 FRVEC  = 100            ; the frame interrupt's vector, 50 Hz
 JOYPRT = 177542         ; the joystick: bits 0 right, 1 left, 3 up, 4 fire, low = pressed
 SPKBIT = 100            ; the speaker line in register C
-BLUBIT = 1              ; the border's blue bit, which the original's OUT flips too
 
 ; --- timing -----------------------------------------------------------
 PPASS  = 4              ; frames a main-loop pass takes, 50 Hz - every other
                         ;   pass one more: 90 ms, the original's 312315 T-states
-KTMR   = 3              ; passes a key stays "held" after its first code:
-                        ;   the keyboard's silence before it repeats (125 ms
-                        ;   in the emulator's game mode, 250 typing; a real
-                        ;   MS7004 waits 500 - KTMR 6 there)
+KTMR   = 5              ; passes a key stays "held" after its first code:
+                        ;   the keyboard's silence before it repeats - 421
+                        ;   ms in the MS7004's firmware, whatever it is told
+KTMRD  = 3              ; a digit's: no game key waits on a digit's repeat
 KTMRR  = 1              ; passes after a repeat, which come every 30-50 ms
 
 ; --- HWINIT / HWEXIT / BORDER -----------------------------------------
@@ -123,9 +122,9 @@ HWINIT: MOV     R3,-(SP)
         MOV     #340,@#KBVEC+2
         CLR     KBHEAD
         CLR     KBTAIL
-3$:     MOVB    @#KBSTAT,R3     ; the keyboard told 231, keyclick off: the
-        BITB    #1,R3           ;   firmware takes it as "a game runs" and
-        BEQ     3$              ;   repeats keys sooner (as FIST does)
+3$:     MOVB    @#KBSTAT,R3     ; the keyboard told 231, keyclick off: a click
+        BITB    #1,R3           ;   on every repeat is a nuisance in play (the
+        BEQ     3$              ;   firmware's repeat stays 421/28 ms)
         MOVB    #231,@#KBDATA
         MOV     @#FRVEC,FRSAVE  ; the frame interrupt counts for us
         MOV     @#FRVEC+2,FRSAVE+2
@@ -157,11 +156,17 @@ KFLUSH: MOV     R3,-(SP)
         CLR     KBTAIL
         MTPS    (SP)+
         CLR     LASTK           ; no key for a 264 to repeat
-        MOV     #KTIMS,R3       ; every key let go
+        MOV     (SP)+,R3
+                                ; and on into KLETGO
+KLETGO: MOV     R0,-(SP)        ; every key let go, no repeat since
+        MOV     R3,-(SP)
+        MOV     #KTIMS,R3
         MOV     #NTIMS,R0
 1$:     MOV     #-1,(R3)+
         SOB     R0,1$
+        CLR     REPSN
         MOV     (SP)+,R3
+        MOV     (SP)+,R0
         RTS     PC
 
 HWEXIT: MOVB    #10,@#SYSC      ; the console's 640x200 mode, black border, quiet
@@ -173,7 +178,7 @@ HWEXIT: MOVB    #10,@#SYSC      ; the console's 640x200 mode, black border, quie
         RTS     PC
 
 BORDER: MOVB    RCSHAD,R1
-        BIC     #177770,R1
+        BIC     #7,R1           ; the border bits only: bits 3-7 stay
         BIC     #177770,R0
         BIS     R0,R1
         MOVB    R1,RCSHAD
@@ -262,7 +267,10 @@ PSRC:   .WORD   0
 ; before it repeats) and KTMRR after each repeat; a key pressed before
 ; the one a code names may still be down and is never heard from while
 ; it is, so it stays held KTMR passes more; one pressed after it must
-; have been let go, or it would be the newest.  A repeat never touches a
+; have been let go, or it would be the newest.  While a key repeats the
+; firmware scans that key alone (L_2A9..L_2C4): a code after a 264 means
+; every key held before it was let go first - only a key pressed inside
+; the silence comes with another still down.  A repeat never touches a
 ; jump key (ONESHT): a jump is its own press alone, since a 264 after a
 ; jump key tapped on the move is the walk key's as much as the jump's -
 ; SPACE tapped while P is held jumps once.  The price: a jump key held
@@ -281,8 +289,9 @@ KEYS:   MOV     R3,-(SP)
         MOV     R4,-(SP)
 1$:     MOV     KBTAIL,R1       ; the next byte queued, if any
         CMP     R1,KBHEAD
-        BEQ     10$
-        MOVB    KBRING(R1),R0
+        BNE     11$
+        JMP     10$             ; (out of a branch's reach)
+11$:    MOVB    KBRING(R1),R0
         BIC     #177400,R0
         INC     R1
         BIC     #^C17,R1
@@ -292,19 +301,20 @@ KEYS:   MOV     R3,-(SP)
         BNE     2$              ;   (0 when there is none: no key named)
         MOV     LASTK,R0
         INC     REPF
+        MOV     #1,REPSN
         BR      4$
 2$:     CMP     R0,#263         ; ALL-UP: nothing is held (no last key
         BNE     3$              ;   either: the keyboard wraps a key in
-        MOV     #KTIMS,R3       ;   SHIFT and ALL-UP for its case)
-        MOV     #NTIMS,R1
-5$:     MOV     #-1,(R3)+
-        SOB     R1,5$
+        JSR     PC,KLETGO       ;   SHIFT and ALL-UP for its case)
         BR      1$
 3$:     CMP     R0,#256         ; a modifier: no key for 264, the keyboard
         BEQ     4$              ;   repeats none
         CMP     R0,#257
         BEQ     4$
         MOV     R0,LASTK        ; a key's own code: the one 264 repeats
+        TST     REPSN           ;   - after a repeat, the only key down
+        BEQ     4$
+        JSR     PC,KLETGO
 4$:     INC     PRESSN          ; a press, until the code proves a repeat
         MOV     #-1,R4          ; the key's slot, when it is a key of ours
         MOV     #KTAB,R3        ;   ('0' is two: a jump key and a digit)
@@ -325,7 +335,10 @@ KEYS:   MOV     R3,-(SP)
         MOV     #KTMRR,KTIMS(R2)
         BR      8$
 42$:    MOV     #KTMR,KTIMS(R2) ;   the first holds it through the keyboard's
-        MOV     PRESSN,KSEQ(R2) ;   silence, and it is the newest press
+        CMP     R2,#2*8.        ;   silence (a digit for KTMRD: typed, the
+        BLO     43$             ;   one before must not still be held),
+        MOV     #KTMRD,KTIMS(R2)
+43$:    MOV     PRESSN,KSEQ(R2) ;   and it is the newest press
         BR      8$
 40$:    TST     R4
         BMI     41$
@@ -343,6 +356,8 @@ KEYS:   MOV     R3,-(SP)
 47$:    CMP     (R4),R0
         BEQ     45$             ;   down, so this one is the newest
         BHI     46$
+        CMP     R2,#ONESHT+8.   ;   (a digit keeps its own count: digits
+        BHIS    45$             ;   held together come together)
         MOV     #KTMR,(R3)
         BR      45$
 46$:    MOV     #-1,(R3)
@@ -448,6 +463,7 @@ KSEQ:   .BLKW   NTIMS           ; the press each key's timer came from
 PRESSN: .WORD   0               ; presses so far
 LASTK:  .WORD   0               ; the key a 264 repeats (0: none named)
 REPF:   .WORD   0               ; the byte KEYS works on was a 264
+REPSN:  .WORD   0               ; a 264 came since the last key's own code
 KBRING: .BLKB   16.
 KBHEAD: .WORD   0
 KBTAIL: .WORD   0
@@ -459,8 +475,12 @@ RCSHAD: .BYTE   0
 ; --- the speaker ------------------------------------------------------
 ; The speaker is register C bit 6, driven straight as the original drove
 ; port 254 bit 4 (the timer gate, bit 7, stays off so the line is the
-; program's).  The original's OUT flipped the border's blue bit with it,
-; and the border flickered to the beat; so does this one.
+; program's).  The original's XOR 24 flips MIC and EAR, never the border,
+; so the border stays put here too: register C's border bits change on
+; the screen at once, and a toggled colour bit flickers the border to the
+; beat.  Bit 5 (UPR GR) must stay set: the schematic's D93 sounds the
+; speaker on bits 5 and 6 together, or on bit 6 with the timer's output,
+; so with bit 5 clear and the timer as it is the speaker is silent.
 ;
 ; The loops below are timed by the KR1807VM1's own figures - a fetch, an
 ; operand, a register write; core/src/cpu_ops.c has the tables, and
@@ -469,7 +489,7 @@ RCSHAD: .BYTE   0
 ; SOB 18, NOP 18, MOV R,R 12, a byte through a pointer 21, a reload from memory 27.
 SPKTOG: MOVB    RCSHAD,R2
         BIC     #177400,R2
-        MOV     #SPKBIT+BLUBIT,R1
+        MOV     #SPKBIT,R1
         XOR     R1,R2
         MOVB    R2,RCSHAD
         MOVB    R2,@#SYSC
@@ -520,7 +540,7 @@ NOTE1:  MOV     R3,-(SP)
         BNE     1$
         MOV     #256.,R3
 1$:     MOV     R3,R4           ; R4 = the pitch counter
-        MOV     #SPKBIT+BLUBIT,R1
+        MOV     #SPKBIT,R1
         MOVB    RCSHAD,R2
         BIC     #177400,R2
         MOV     #SYSC,R0
@@ -567,7 +587,7 @@ TUNE2:  MOV     R3,-(SP)
         MOV     TE,R4
         SWAB    R2              ; R2 = C x 256 turns
         BIC     #377,R2
-        MOV     #SPKBIT+BLUBIT,R1
+        MOV     #SPKBIT,R1
         MOV     #SYSC,R5
         MOVB    RCSHAD,R0       ; register C's value rides in R0
         BIC     #177400,R0
@@ -648,18 +668,18 @@ TUNE2W: MOV     R3,-(SP)
         MOV     R1,R4
         MOVB    RCSHAD,R0       ; R0, R1 = the line as each voice wants it
         BIC     #177400,R0
-        BIC     #SPKBIT+BLUBIT,R0
+        BIC     #SPKBIT,R0
         MOV     R0,R1
         MOV     #SYSC,R5
 3$:     DEC     R3              ; the first voice
         BNE     4$
         BIT     #SPKBIT,R0      ; its pulse ends, or begins
         BNE     31$
-        BIS     #SPKBIT+BLUBIT,R0
+        BIS     #SPKBIT,R0
         MOVB    R0,(R5)
         MOV     TDP,R3
         BR      32$
-31$:    BIC     #SPKBIT+BLUBIT,R0
+31$:    BIC     #SPKBIT,R0
         MOVB    R1,(R5)         ;   what the other voice wants
         MOV     TDQ,R3
         MOV     R0,R0
@@ -667,11 +687,11 @@ TUNE2W: MOV     R3,-(SP)
         BNE     6$
         BIT     #SPKBIT,R1
         BNE     33$
-        BIS     #SPKBIT+BLUBIT,R1
+        BIS     #SPKBIT,R1
         MOVB    R1,(R5)
         MOV     TEP,R4
         BR      6$
-33$:    BIC     #SPKBIT+BLUBIT,R1
+33$:    BIC     #SPKBIT,R1
         MOVB    R0,(R5)
         MOV     TEQ,R4
         BR      6$
@@ -679,11 +699,11 @@ TUNE2W: MOV     R3,-(SP)
         BNE     5$
         BIT     #SPKBIT,R1
         BNE     41$
-        BIS     #SPKBIT+BLUBIT,R1
+        BIS     #SPKBIT,R1
         MOVB    R1,(R5)
         MOV     TEP,R4
         BR      6$
-41$:    BIC     #SPKBIT+BLUBIT,R1
+41$:    BIC     #SPKBIT,R1
         MOVB    R0,(R5)
         MOV     TEQ,R4
         MOV     R0,R0
@@ -692,7 +712,7 @@ TUNE2W: MOV     R3,-(SP)
         NOP
         NOP
 6$:     SOB     R2,3$
-        BIC     #SPKBIT+BLUBIT,R0
+        BIC     #SPKBIT,R0
         MOVB    R0,(R5)         ; the line low
         MOVB    R0,RCSHAD
         MOV     (SP)+,R5
