@@ -109,8 +109,7 @@ PPASS  = 4              ; frames a main-loop pass takes, 50 Hz - every other
                         ;   pass one more: 90 ms, the original's 312315 T-states
 KTMR   = 5              ; passes a key stays "held" after its first code:
                         ;   the keyboard's silence before it repeats - 421
-                        ;   ms on the real MS7004's firmware (the FPGA
-                        ;   core's too), 125 in the emulator's game mode
+                        ;   ms in the MS7004's firmware, whatever it is told
 KTMRD  = 3              ; a digit's: no game key waits on a digit's repeat
 KTMRR  = 1              ; passes after a repeat, which come every 30-50 ms
 
@@ -123,9 +122,9 @@ HWINIT: MOV     R3,-(SP)
         MOV     #340,@#KBVEC+2
         CLR     KBHEAD
         CLR     KBTAIL
-3$:     MOVB    @#KBSTAT,R3     ; the keyboard told 231, keyclick off: the
-        BITB    #1,R3           ;   firmware takes it as "a game runs" and
-        BEQ     3$              ;   repeats keys sooner (as FIST does)
+3$:     MOVB    @#KBSTAT,R3     ; the keyboard told 231, keyclick off: a click
+        BITB    #1,R3           ;   on every repeat is a nuisance in play (the
+        BEQ     3$              ;   firmware's repeat stays 421/28 ms)
         MOVB    #231,@#KBDATA
         MOV     @#FRVEC,FRSAVE  ; the frame interrupt counts for us
         MOV     @#FRVEC+2,FRSAVE+2
@@ -157,11 +156,17 @@ KFLUSH: MOV     R3,-(SP)
         CLR     KBTAIL
         MTPS    (SP)+
         CLR     LASTK           ; no key for a 264 to repeat
-        MOV     #KTIMS,R3       ; every key let go
+        MOV     (SP)+,R3
+                                ; and on into KLETGO
+KLETGO: MOV     R0,-(SP)        ; every key let go, no repeat since
+        MOV     R3,-(SP)
+        MOV     #KTIMS,R3
         MOV     #NTIMS,R0
 1$:     MOV     #-1,(R3)+
         SOB     R0,1$
+        CLR     REPSN
         MOV     (SP)+,R3
+        MOV     (SP)+,R0
         RTS     PC
 
 HWEXIT: MOVB    #10,@#SYSC      ; the console's 640x200 mode, black border, quiet
@@ -262,7 +267,10 @@ PSRC:   .WORD   0
 ; before it repeats) and KTMRR after each repeat; a key pressed before
 ; the one a code names may still be down and is never heard from while
 ; it is, so it stays held KTMR passes more; one pressed after it must
-; have been let go, or it would be the newest.  A repeat never touches a
+; have been let go, or it would be the newest.  While a key repeats the
+; firmware scans that key alone (L_2A9..L_2C4): a code after a 264 means
+; every key held before it was let go first - only a key pressed inside
+; the silence comes with another still down.  A repeat never touches a
 ; jump key (ONESHT): a jump is its own press alone, since a 264 after a
 ; jump key tapped on the move is the walk key's as much as the jump's -
 ; SPACE tapped while P is held jumps once.  The price: a jump key held
@@ -293,19 +301,20 @@ KEYS:   MOV     R3,-(SP)
         BNE     2$              ;   (0 when there is none: no key named)
         MOV     LASTK,R0
         INC     REPF
+        MOV     #1,REPSN
         BR      4$
 2$:     CMP     R0,#263         ; ALL-UP: nothing is held (no last key
         BNE     3$              ;   either: the keyboard wraps a key in
-        MOV     #KTIMS,R3       ;   SHIFT and ALL-UP for its case)
-        MOV     #NTIMS,R1
-5$:     MOV     #-1,(R3)+
-        SOB     R1,5$
+        JSR     PC,KLETGO       ;   SHIFT and ALL-UP for its case)
         BR      1$
 3$:     CMP     R0,#256         ; a modifier: no key for 264, the keyboard
         BEQ     4$              ;   repeats none
         CMP     R0,#257
         BEQ     4$
         MOV     R0,LASTK        ; a key's own code: the one 264 repeats
+        TST     REPSN           ;   - after a repeat, the only key down
+        BEQ     4$
+        JSR     PC,KLETGO
 4$:     INC     PRESSN          ; a press, until the code proves a repeat
         MOV     #-1,R4          ; the key's slot, when it is a key of ours
         MOV     #KTAB,R3        ;   ('0' is two: a jump key and a digit)
@@ -454,6 +463,7 @@ KSEQ:   .BLKW   NTIMS           ; the press each key's timer came from
 PRESSN: .WORD   0               ; presses so far
 LASTK:  .WORD   0               ; the key a 264 repeats (0: none named)
 REPF:   .WORD   0               ; the byte KEYS works on was a 264
+REPSN:  .WORD   0               ; a 264 came since the last key's own code
 KBRING: .BLKB   16.
 KBHEAD: .WORD   0
 KBTAIL: .WORD   0

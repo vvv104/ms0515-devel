@@ -72,10 +72,13 @@ The MS7004 sends no key-up codes, so a key counts as held for a few passes
 after its last code, and keys pressed together stay held while any one of
 them repeats (`KEYS` in `MS0515.MAC` says how).  A key let go just before
 another is pressed still counts as held with it - the price of that
-keyboard.  The hold spans the real keyboard's silence before its first
-repeat (421 ms in its firmware, which the FPGA core runs; the emulator's
-game preset waits 125), so a tap walks Willy about five steps; the digits,
-which no key waits on, are held shorter, so the cheat can be typed briskly.
+keyboard.  The hold spans the keyboard's silence before its first repeat
+(421 ms in its firmware, the real machine's and the FPGA core's), so a tap
+walks Willy about five steps; the digits, which no key waits on, are held
+shorter, so the cheat can be typed briskly.  While a key repeats the
+firmware hears no other: a running jump has to be pressed within that
+silence, and a key that comes after a repeat means the one before was let
+go.  The game turns the keyboard's click off.
 
 ## The port
 
